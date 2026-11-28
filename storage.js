@@ -1,11 +1,11 @@
 import { t } from "./i18n.js";
-import { parseFeed } from "./canvas.js";
+import { parseFeed, parseEvents } from "./canvas.js";
 
 const folder = new URL("./", import.meta.url).pathname;
 export const storageKey = "campus-week:desktop:" + folder;
 export const kinds = ["ddl","exam","study","research","event"];
-export const defaultReminders = [0,1440];
-const reminderChoices = new Set([0,15,60,1440,10080]);
+const maxReminderMinutes = 365*24*60;
+const validReminder = minutes => Number.isSafeInteger(minutes) && minutes>=0 && minutes<=maxReminderMinutes;
 const clean = (value, length) => typeof value === "string" ? value.trim().slice(0,length) : "";
 const empty = () => ({items:[],lastImport:null});
 
@@ -30,12 +30,15 @@ export function saveItem(id, input, storage = localStorage) {
     const title = inherited ? previous.title : clean(input.title,160);
     const at = inherited ? previous.at : input.at;
     if (!title || !kinds.includes(input.kind) || !Number.isFinite(Date.parse(at))) throw Error(t("missingFields"));
+    const reminderAt = input.reminderAt ?? previous?.reminderAt;
+    if (reminderAt && !Number.isFinite(Date.parse(reminderAt))) throw Error(t("invalidTime"));
     const item = {
       id: id || crypto.randomUUID(), title, at, kind:input.kind,
       allDay:previous?.allDay || false, done:previous?.done || false,
       course:inherited ? previous.course : clean(input.course,120),
-      note:clean(input.note,600), reminders:[...new Set(input.reminders.filter(i=>reminderChoices.has(i)))],
-      source:previous?.source || "manual"
+      note:clean(input.note,600), reminders:[...new Set(input.reminders.filter(validReminder))],
+      source:previous?.source || "manual",
+      ...(reminderAt ? {reminderAt:new Date(reminderAt).toISOString()} : {})
     };
     return {...data,items:id ? data.items.map(i=>i.id===id?item:i) : [...data.items,item]};
   },storage);
@@ -54,10 +57,29 @@ export function importCanvas(text, timezone, storage = localStorage) {
     for (const event of events) {
       const current = items.get(event.id);
       items.set(event.id,{
-        kind:"ddl",note:"",reminders:defaultReminders,done:false,...current,...event,
+        kind:"ddl",note:"",reminders:[],done:false,...current,...event,
         allDay:Boolean(event.allDay),source:"canvas"
       });
     }
     return {items:[...items.values()],lastImport:new Date().toISOString()};
   },storage);
+}
+
+export function importSchedule(text, timezone, storage = localStorage) {
+  const events = parseEvents(text,timezone);
+  if (!events.length) throw Error(t("noScheduleEvents"));
+  let added = 0;
+  const planner = updatePlanner(data=>{
+    const items = new Map(data.items.map(item=>[item.id,item]));
+    for (const event of events) {
+      if (items.has(event.id)) continue;
+      items.set(event.id,{
+        ...event, kind:kinds.includes(event.kind) ? event.kind : "event",
+        allDay:Boolean(event.allDay), reminders:[...new Set(event.reminders.filter(validReminder))]
+      });
+      added++;
+    }
+    return {...data,items:[...items.values()]};
+  },storage);
+  return {planner,added};
 }

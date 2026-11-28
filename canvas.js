@@ -19,37 +19,73 @@ function isoTime(value, timeZone) {
   return {at:new Date(guess).toISOString(),allDay:0};
 }
 export function parseFeed(text,tz) {
-  if (!/^BEGIN:VCALENDAR\s*$/m.test(text) || !/^END:VCALENDAR\s*$/m.test(text)) throw Error(t("invalidCalendar"));
+  return parseEvents(text,tz,true);
+}
+
+function alarmMinutes(trigger) {
+  if (!trigger || /;RELATED=END(?:;|$)/i.test(trigger.params)) return null;
+  const m = /^(-)?P(?:(\d+)W|(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?)$/i.exec(trigger.value);
+  if (!m || !m.slice(2).some(Boolean)) return null;
+  const minutes = Number(m[2]||0)*10080+Number(m[3]||0)*1440+Number(m[4]||0)*60+Number(m[5]||0)+Math.ceil(Number(m[6]||0)/60);
+  return m[1] || minutes===0 ? minutes : null;
+}
+
+export function parseEvents(text,tz,canvasOnly=false) {
+  if (!/^BEGIN:VCALENDAR\s*$/m.test(text) || !/^END:VCALENDAR\s*$/m.test(text)) throw Error(t(canvasOnly ? "invalidCalendar" : "invalidSchedule"));
   const events = new Map();
-  let event, alarm = false, unrecognized = 0, seen = 0;
+  let event, alarm, unrecognized = 0, seen = 0;
   for (const line of text.replace(/\r?\n[ \t]/g,"").split(/\r?\n/)) {
-    if (line === "BEGIN:VEVENT") { event = {}; alarm = false; continue; }
+    if (line === "BEGIN:VEVENT") { event = {reminders:[]}; alarm = null; continue; }
     if (!event) continue;
-    if (line === "BEGIN:VALARM") { alarm = true; continue; }
-    if (line === "END:VALARM") { alarm = false; continue; }
+    if (line === "BEGIN:VALARM") { alarm = {}; continue; }
+    if (line === "END:VALARM") {
+      const trigger = alarm?.TRIGGER;
+      const minutes = alarmMinutes(trigger);
+      if (minutes!==null) event.reminders.push(minutes);
+      else if (!event.reminderAt && trigger?.value.endsWith("Z")) event.reminderAt = isoTime(trigger.value,tz)?.at;
+      alarm = null;
+      continue;
+    }
     if (line === "END:VEVENT") {
       seen++;
       const uid = event.UID?.value;
       const location = event.URL?.value || "";
       const assignment = /\bassignment[s]?[-_:\d]/i.test(uid || "") || /\/assignments\/\d+/i.test(location) || /(^|,)assignment(s)?(,|$)/i.test(event.CATEGORIES?.value||"");
-      if (uid && assignment && event.SUMMARY && event.DTSTART && event.STATUS?.value !== "CANCELLED") {
+      if (uid && (!canvasOnly || assignment) && event.SUMMARY && event.DTSTART && event.STATUS?.value !== "CANCELLED" && !event["RECURRENCE-ID"]) {
         let date;
         try { date = isoTime(event.DTSTART.value,event.DTSTART.zone || tz); } catch { date = isoTime(event.DTSTART.value,tz); }
         if (date) {
           const summary = decodeText(event.SUMMARY.value);
           const suffix = /^(.*) \[([^\]]+)\]$/.exec(summary);
-          events.set(uid,{id:"canvas:"+uid,title:(suffix?.[1]||summary).slice(0,160),course:(suffix?.[2]||"").slice(0,120),...date});
+          if (canvasOnly) {
+            events.set(uid,{id:"canvas:"+uid,title:(suffix?.[1]||summary).slice(0,160),course:(suffix?.[2]||"").slice(0,120),...date});
+          } else {
+            const metadata = event["X-TERMLINE-ID"]?.value;
+            const title = summary.trim().slice(0,160);
+            if (!title) { event = null; continue; }
+            const savedReminder = metadata && event["X-TERMLINE-REMINDER-AT"]?.value;
+            const reminderAt = savedReminder?.endsWith("Z") ? isoTime(savedReminder,tz)?.at : event.reminderAt;
+            events.set(uid,{
+              id:metadata ? decodeText(metadata) : "ics:"+uid,
+              title, course:decodeText(event["X-TERMLINE-COURSE"]?.value||"").slice(0,120),
+              note:decodeText(event["X-TERMLINE-NOTE"]?.value ?? event.DESCRIPTION?.value ?? "").slice(0,600),
+              kind:event["X-TERMLINE-KIND"]?.value,
+              source:metadata && event["X-TERMLINE-SOURCE"]?.value==="canvas" && metadata.startsWith("canvas:") ? "canvas" : "manual",
+              done:event["X-TERMLINE-DONE"]?.value==="1",
+              reminders:metadata && event["X-TERMLINE-REMINDERS"] ? event["X-TERMLINE-REMINDERS"].value.split(",").filter(Boolean).map(Number) : event.reminders,
+              ...date, ...(reminderAt ? {reminderAt} : {})
+            });
+          }
         }
       } else if (!uid || !/event[-_:\d]/i.test(uid)) unrecognized++;
       event = null;
       continue;
     }
-    if (alarm) continue;
     const match = /^([A-Z-]+)((?:;[^:]*)?):(.*)$/i.exec(line);
     if (!match) continue;
     const [,key,params,value] = match;
-    event[key.toUpperCase()] = {value,zone:/;TZID="?([^;"]+)"?/i.exec(params)?.[1]};
+    (alarm || event)[key.toUpperCase()] = {value,params,zone:/;TZID="?([^;"]+)"?/i.exec(params)?.[1]};
   }
-  if (seen && unrecognized === seen) throw Error(t("unknownCalendar"));
+  if (canvasOnly && seen && unrecognized === seen) throw Error(t("unknownCalendar"));
   return [...events.values()];
 }

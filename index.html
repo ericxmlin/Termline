@@ -39,10 +39,18 @@
 <header class="dialog-head"><h2 id="edit-heading">新建事项</h2><button type="button" class="icon" id="close" data-i18n-attr="aria-label:close" aria-label="关闭">×</button></header>
 <p id="import-help" data-i18n="importHelp" class="sub" hidden>标题和截止时间来自 Canvas。可在这里调整分类和提醒。</p>
 <label><span data-i18n="itemName">事项名称</span><input name="title" required maxlength="160" data-i18n-attr="placeholder:exampleTitle" placeholder="例如：概率作业"></label>
-<div class="form-grid"><label><span data-i18n="category">分类</span><select name="kind"><option data-i18n="ddl" value="ddl">DDL</option><option data-i18n="exam" value="exam">考试</option><option data-i18n="study" value="study">备考</option><option data-i18n="research" value="research">研究</option><option data-i18n="event" value="event">活动</option></select></label><label><span data-i18n="date">日期</span><input name="date" type="date" required></label><div class="time-editor"><label><span data-i18n="time">时间</span><input name="time" type="text" placeholder="23:59" aria-describedby="time-format" maxlength="5" required><small id="time-format" data-i18n="timeFormat">24 小时制，例如 9:30 或 23:59</small></label><details id="time-picker"><summary data-i18n="pickTime">选择时间</summary><input name="pickedTime" type="time" data-i18n-attr="aria-label:pickTime" aria-label="选择时间"></details></div></div>
+<div class="form-grid"><label><span data-i18n="category">分类</span><select name="kind"><option data-i18n="ddl" value="ddl">DDL</option><option data-i18n="exam" value="exam">考试</option><option data-i18n="study" value="study">备考</option><option data-i18n="research" value="research">研究</option><option data-i18n="event" value="event">活动</option></select></label><label><span data-i18n="date">日期</span><input name="date" type="date" required></label><label><span data-i18n="time">时间</span><input name="time" type="text" placeholder="23:59" maxlength="5" required></label></div>
 <label><span data-i18n="course">课程或地点</span> <small data-i18n="optional">可选</small><input name="course" maxlength="120" data-i18n-attr="placeholder:exampleCourse" placeholder="例如：36-235"></label>
 <fieldset><legend data-i18n="reminders">提前提醒</legend><div class="checks">
 <label><input type="checkbox" name="lead" value="0"><span data-i18n="atTime">准时</span></label><label><input type="checkbox" name="lead" value="15"><span data-i18n="minutes15">15 分钟</span></label><label><input type="checkbox" name="lead" value="60"><span data-i18n="hour1">1 小时</span></label><label><input type="checkbox" name="lead" value="1440"><span data-i18n="day1">1 天</span></label><label><input type="checkbox" name="lead" value="10080"><span data-i18n="week1">1 周</span></label>
+</div>
+<div class="checks" id="existing-offsets"></div>
+<div class="custom-reminder" role="group" aria-labelledby="custom-reminder-title">
+  <div id="custom-reminder-title" data-i18n="customReminder">自定义提醒</div>
+  <div class="custom-reminder-fields">
+    <label><span data-i18n="reminderDate">提醒日期</span><input name="reminderDate" type="date"></label>
+    <label><span data-i18n="reminderTime">提醒时间</span><input name="reminderTime" type="text" placeholder="09:30" maxlength="5"></label>
+  </div>
 </div></fieldset>
 <label><span data-i18n="notes">备注</span> <small data-i18n="optional">可选</small><textarea name="note" maxlength="600" rows="2"></textarea></label>
 <p id="form-error" class="error" role="alert"></p>

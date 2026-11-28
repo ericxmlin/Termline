@@ -1,5 +1,5 @@
 import { locale, t, setLanguage } from "./i18n.js";
-import { readPlanner, storageKey, kinds, defaultReminders, saveItem, removeItem, setCompleted, importCanvas } from "./storage.js";
+import { readPlanner, storageKey, kinds, saveItem, removeItem, setCompleted, importCanvas, importSchedule } from "./storage.js";
 import { calendarFile } from "./calendar.js";
 const $ = (s, root = document) => root.querySelector(s);
 const all = (s, root = document) => [...root.querySelectorAll(s)];
@@ -27,10 +27,11 @@ function localizePage() {
   }
 }
 let state = {items:[],lastImport:null}, view = "week", filter = "all", week = 0, toastTimer, currentEdit, storageAvailable = true;
-let month = new Date(), selected = dayKey(new Date());
+let month = new Date(), selected = dayKey(new Date()), futureExpanded = false;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[c]);
 const localDate = key => new Date(key + "T12:00:00");
 const eventDate = i => i.allDay ? localDate(i.at) : new Date(i.at);
+const calendarTitle = item => item.course ? item.title+" - "+item.course : item.title;
 const sorted = items => [...items].sort((a,b) => eventDate(a) - eventDate(b) || a.title.localeCompare(b.title));
 const tag = (kind, text = t(kind)) => '<span class="tag ' + kind + '">' + esc(text) + '</span>';
 function dayKey(d) { return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-"); }
@@ -47,6 +48,10 @@ function enteredDateTime(date, time) {
   return result.toISOString();
 }
 function due(i) { return i.allDay ? eventDate(i).setHours(23,59,0,0) : eventDate(i).getTime(); }
+function reminderTimes(item) {
+  const deadline = due(item);
+  return new Set([...item.reminders.map(lead=>deadline-lead*60000),...(item.reminderAt ? [Date.parse(item.reminderAt)] : [])]);
+}
 function toast(message) { const el = $("#toast"); el.textContent = message; el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.hidden = true, 4100); }
 
 function refresh() {
@@ -61,7 +66,8 @@ function apply(next) {
   reminders();
 }
 function row(i) {
-  const context = [i.allDay ? t("allDay") : clock.format(eventDate(i)), i.course, i.source === "canvas" ? "Canvas" : "", i.reminders.length ? t("reminderCount",i.reminders.length) : ""].filter(Boolean).join(" · ");
+  const count = reminderTimes(i).size;
+  const context = [i.allDay ? t("allDay") : clock.format(eventDate(i)), i.course, i.source === "canvas" ? "Canvas" : "", count ? t("reminderCount",count) : ""].filter(Boolean).join(" · ");
   return '<div class="row '+(i.done?"done":"")+'"><button class="complete" aria-pressed="'+i.done+'" aria-label="'+(i.done?t("restore"):t("complete"))+'" data-done="'+esc(i.id)+'">'+(i.done?"✓":"")+'</button><button class="row-info" data-edit="'+esc(i.id)+'"><strong>'+esc(i.title)+'</strong><small>'+esc(context)+'</small></button>'+tag(i.kind)+'</div>';
 }
 function grouped(items) {
@@ -79,8 +85,8 @@ const timelineCardHeight = 38;
 const timeOfDay = date => date.getHours()*60 + date.getMinutes();
 function timelineCard(item, day, placement = "") {
   const time = item.allDay ? t("allDay") : clock.format(eventDate(item));
-  const label = [dateFmt.format(day),time,t(item.kind),item.title,item.done?t("completed"):""].filter(Boolean).join(" · ");
-  return `<button type="button" class="timeline-card ${item.kind}${item.done?" is-done":""}" data-edit="${esc(item.id)}" title="${esc(label)}" aria-label="${esc(label)}"${placement}><span>${time}</span><strong>${esc(item.title)}</strong></button>`;
+  const label = [dateFmt.format(day),time,t(item.kind),calendarTitle(item),item.done?t("completed"):""].filter(Boolean).join(" · ");
+  return `<button type="button" class="timeline-card ${item.kind}${item.done?" is-done":""}" data-edit="${esc(item.id)}" title="${esc(label)}" aria-label="${esc(label)}"${placement}><span>${time}</span><strong>${esc(calendarTitle(item))}</strong></button>`;
 }
 function timedCards(items, day) {
   const cards = [];
@@ -147,12 +153,15 @@ function weekView() {
   const start = addDays(startWeek(new Date()),7*week), end = addDays(start,7);
   const items = state.items.filter(i => eventDate(i) >= start && eventDate(i) < end);
   const visible = filter === "all" ? items : items.filter(i => i.kind === filter);
+  const future = state.items.filter(item=>eventDate(item)>=end && (filter==="all" || item.kind===filter));
+  const futurePanel = future.length ? `<details class="panel future-panel" id="future-items"${futureExpanded?" open":""}><summary class="panel-head"><strong>${t("upcoming")}</strong><span>${t("itemCount",future.length)}</span></summary>${grouped(future)}</details>` : "";
   const overdue = week === 0 ? state.items.filter(i => !i.done && i.kind === "ddl" && eventDate(i) < start) : [];
   const dateRange = dateFmt.format(start) + " – " + dateFmt.format(addDays(end,-1));
   const filters = ["all", ...kinds].map(key => '<button class="chip" data-filter="'+key+'" aria-pressed="'+(filter===key)+'">'+t(key)+'</button>').join("");
   return `<div class="hero"><div><h1>${t("week")}</h1><p class="sub">${esc(dateRange)}</p></div><div class="tools"><button class="icon" data-move="-1" aria-label="${t("previousWeek")}">‹</button><button class="secondary" data-reset>${t("currentWeek")}</button><button class="icon" data-move="1" aria-label="${t("nextWeek")}">›</button></div></div>
   <div class="summary"><div class="stat"><span>${t("items")}</span><strong>${items.length}</strong></div><div class="stat"><span>${t("pending")}</span><strong>${items.filter(i=>!i.done).length}</strong></div><div class="stat"><span>${t("completed")}</span><strong>${items.filter(i=>i.done).length}</strong></div></div>
   <section class="panel"><div class="panel-head"><h2>${t("daily")}</h2><div class="filters">${filters}</div></div>${overdue.length && (filter==="all" || filter==="ddl") ? '<h3 class="day-title">'+t("overdue")+'</h3>'+sorted(overdue).map(row).join("") : ""}${visible.length ? grouped(visible) : empty(t("emptyWeek"))}</section>
+  ${futurePanel}
   ${weekTimeline(start,visible)}`;
 }
 function monthView() {
@@ -165,7 +174,7 @@ function monthView() {
   }
   const grid = days.map(d=>{
     const key = dayKey(d), items = buckets.get(key)||[];
-    return '<button class="cell '+(d.getMonth()===month.getMonth()?"":"out ")+(key===dayKey(new Date())?"today":"")+'" aria-pressed="'+(key===selected)+'" aria-label="'+esc(dateFmt.format(d)+" · "+t("itemCount",items.length))+'" data-day="'+key+'"><strong>'+d.getDate()+'</strong>'+items.slice(0,2).map(i=>tag(i.kind,i.title)).join("")+(items.length>2?'<small>+'+(items.length-2)+'</small>':"")+'</button>';
+    return '<button class="cell '+(d.getMonth()===month.getMonth()?"":"out ")+(key===dayKey(new Date())?"today":"")+'" aria-pressed="'+(key===selected)+'" aria-label="'+esc(dateFmt.format(d)+" · "+t("itemCount",items.length))+'" data-day="'+key+'"><strong>'+d.getDate()+'</strong>'+items.slice(0,2).map(i=>tag(i.kind,calendarTitle(i))).join("")+(items.length>2?'<small>+'+(items.length-2)+'</small>':"")+'</button>';
   }).join("");
   return `<div class="hero"><div><h1>${t("month")}</h1><p class="sub">${esc(monthFmt.format(month))}</p></div><div class="tools"><button class="icon" data-move="-1" aria-label="${t("previousMonth")}">‹</button><button class="secondary" data-reset>${t("today")}</button><button class="icon" data-move="1" aria-label="${t("nextMonth")}">›</button></div></div><section class="panel calendar">${Array.from({length:7},(_,index)=>weekdayFmt.format(addDays(first,index))).map(d=>'<div class="weekday">'+esc(d)+'</div>').join("")}${grid}</section><div class="legend">${kinds.map(k=>tag(k)).join("")}</div><section class="panel details"><div class="panel-head"><h2>${esc(dateFmt.format(localDate(selected)))}</h2><button class="secondary" data-add-day>${t("addOnDay")}</button></div>${(buckets.get(selected)||[]).map(row).join("")||empty(t("emptyDay"))}</section>`;
 }
@@ -180,6 +189,11 @@ function settingsView() {
   <section class="panel"><div class="panel-head"><h2>${t("remindersHeading")}</h2></div><div class="panel-body">
   <p class="sub">${t("remindersHelp")}</p>
   <div class="tools"><button class="secondary" data-notifications>${t("notifications")}</button><button class="secondary" data-test-notification>${t("testNotification")}</button><button class="secondary" data-export>${t("export")}</button></div>
+  </div></section>
+  <section class="panel"><div class="panel-head"><h2>${t("scheduleTransfer")}</h2></div><div class="panel-body">
+  <p class="sub">${t("scheduleHelp")}</p>
+  <form id="schedule-form"><label>${t("scheduleFile")}<input name="calendar" type="file" accept=".ics,text/calendar" required></label><div class="tools">
+  <button class="primary" type="submit">${t("importSchedule")}</button><button class="secondary" type="button" data-export-schedule>${t("exportSchedule")}</button></div></form>
   </div></section></div>`;
 }
 function render() {
@@ -188,6 +202,8 @@ function render() {
   for (const nav of all("[data-view]")) {
     if (nav.dataset.view === view) nav.setAttribute("aria-current","page"); else nav.removeAttribute("aria-current");
   }
+  const future = $("#future-items",content);
+  if (future) futureExpanded = future.open;
   const previous = $(".timeline-scroll",content);
   const previousTop = previous?.scrollTop, previousLeft = $(".timeline-viewport",content)?.scrollLeft;
   content.innerHTML = ({week:weekView,month:monthView,settings:settingsView})[view]();
@@ -209,9 +225,7 @@ function openEditor(item, date) {
   $("#remove").hidden = !item || imported;
   form.elements.title.readOnly = Boolean(imported);
   form.elements.date.readOnly = Boolean(imported);
-  form.elements.time.readOnly = Boolean(imported);
-  $("#time-picker").open = false;
-  $("#time-picker").hidden = Boolean(imported);
+  form.elements.time.readOnly = Boolean(imported || item?.allDay);
   const d = date ? localDate(date) : new Date();
   d.setHours(23,59,0,0);
   form.elements.title.value = item?.title || "";
@@ -219,11 +233,27 @@ function openEditor(item, date) {
   const start = item ? eventDate(item) : d;
   form.elements.date.value = dayKey(start);
   form.elements.time.value = item?.allDay ? t("allDay") : clock.format(start);
-  form.elements.pickedTime.value = item?.allDay ? "" : clock.format(start);
   form.elements.course.value = item?.course || "";
   form.elements.note.value = item?.note || "";
   form.elements.course.readOnly = Boolean(imported);
-  for (const box of all("[name=lead]",form)) box.checked = (item?.reminders || defaultReminders).includes(Number(box.value));
+  const reminders = item?.reminders || [];
+  const offsets = $("#existing-offsets");
+  offsets.replaceChildren();
+  const presets = all("[name=lead]",form);
+  for (const box of presets) box.checked = reminders.includes(Number(box.value));
+  for (const lead of reminders.filter(lead=>!presets.some(box=>Number(box.value)===lead))) {
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.name = "lead";
+    checkbox.value = lead;
+    checkbox.checked = true;
+    const label = document.createElement("label");
+    label.append(checkbox,t("legacyLead",lead));
+    offsets.append(label);
+  }
+  const custom = item?.reminderAt ? new Date(item.reminderAt) : null;
+  form.elements.reminderDate.value = custom ? dayKey(custom) : "";
+  form.elements.reminderTime.value = custom ? clock.format(custom) : "";
   editor.showModal();
 }
 async function action(button, fn) {
@@ -237,20 +267,23 @@ $("#remove").onclick = e => {
     apply(removeItem(currentEdit.id)); editor.close(); toast(t("deleted"));
   });
 };
-form.elements.pickedTime.oninput = () => {
-  if (form.elements.pickedTime.value) form.elements.time.value = form.elements.pickedTime.value;
-};
-form.elements.time.oninput = () => {
-  const value = form.elements.time.value.trim();
-  form.elements.pickedTime.value = value.length === 4 ? "0"+value : value;
-};
 form.onsubmit = async e => {
   e.preventDefault();
   const button = e.submitter;
   button.disabled = true;
   const fields = new FormData(form);
   try {
-    const body = {title:fields.get("title"),kind:fields.get("kind"),course:fields.get("course"),note:fields.get("note"),at:currentEdit?.source === "canvas" ? currentEdit.at : enteredDateTime(fields.get("date"),fields.get("time")),reminders:fields.getAll("lead").map(Number)};
+    const reminderDate = fields.get("reminderDate");
+    const reminderTime = fields.get("reminderTime").trim();
+    if (Boolean(reminderDate)!==Boolean(reminderTime)) throw Error(t("incompleteReminder"));
+    const reminderAt = reminderDate ? enteredDateTime(reminderDate,reminderTime) : "";
+    const date = fields.get("date");
+    const at = currentEdit?.source === "canvas" ? currentEdit.at
+      : currentEdit?.allDay ? date : enteredDateTime(date,fields.get("time"));
+    const body = {
+      title:fields.get("title"),kind:fields.get("kind"),course:fields.get("course"),note:fields.get("note"),
+      at,reminderAt,reminders:fields.getAll("lead").map(Number)
+    };
     apply(saveItem(currentEdit?.id,body));
     editor.close(); toast(t("saved"));
   } catch (error) { $("#form-error").textContent = error.message; }
@@ -287,8 +320,8 @@ document.addEventListener("click", async e => {
     } else toast(t("notificationGranted"));
     reminders();
   });
-  if ("export" in d) {
-    const url = URL.createObjectURL(new Blob([calendarFile(state.items)],{type:"text/calendar;charset=utf-8"}));
+  if ("export" in d || "exportSchedule" in d) {
+    const url = URL.createObjectURL(new Blob([calendarFile(state.items,{includeCompleted:"exportSchedule" in d})],{type:"text/calendar;charset=utf-8"}));
     const link = document.createElement("a");
     link.href = url;
     link.download = "termline.ics";
@@ -297,13 +330,22 @@ document.addEventListener("click", async e => {
   }
 });
 document.addEventListener("submit", e=>{
-  if (e.target.id !== "canvas-form") return;
+  const isCanvas = e.target.id === "canvas-form";
+  if (!isCanvas && e.target.id !== "schedule-form") return;
   e.preventDefault();
   const file = e.target.elements.calendar.files[0];
   action(e.submitter,async()=>{
-    if (!file?.size || file.size>4000000) throw Error(t("fileSize"));
-    apply(importCanvas(await file.text(),Intl.DateTimeFormat().resolvedOptions().timeZone));
-    toast(t("imported"));
+    if (!file?.size || file.size>4000000) throw Error(t(isCanvas?"fileSize":"invalidSchedule"));
+    const text = await file.text();
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (isCanvas) {
+      apply(importCanvas(text,timezone));
+      toast(t("imported"));
+    } else {
+      const {planner,added} = importSchedule(text,timezone);
+      apply(planner);
+      toast(t("importedEvents",added));
+    }
   });
 });
 const service = "serviceWorker" in navigator ? navigator.serviceWorker.register("./sw.js").catch(()=>null) : null;
@@ -332,15 +374,15 @@ function reminders() {
   const desktopAllowed = "Notification" in window && Notification.permission==="granted";
   for (const item of state.items) {
     if (item.done) continue;
-    for (const lead of item.reminders) {
-      const time = due(item)-lead*60000;
+    for (const time of reminderTimes(item)) {
       if (time > now) {
         nextReminder = Math.min(nextReminder,time);
         continue;
       }
       if (now-time > 10*60000) continue;
       const key = "reminder:"+item.id+":"+time;
-      const message = item.title+" · "+(lead?t("dueSoon"):t("dueNow"));
+      const label = time===due(item) ? "dueNow" : time===Date.parse(item.reminderAt) ? "customReminderDue" : "dueSoon";
+      const message = item.title+" · "+t(label);
       if (!shownInPage.has(key)) {
         shownInPage.add(key);
         const entry = document.createElement("div");
