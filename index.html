@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f6f2"><meta name="description" content="管理本周待办、月历和 Canvas 作业。">
+<title>课周 · 学生计划</title>
+<link rel="manifest" href="./manifest.webmanifest"><link rel="stylesheet" href="./style.css">
+<link rel="apple-touch-icon" href="./icon-192.png"><link rel="icon" href="./icon.svg">
+<script src="./app.js" type="module"></script>
+</head>
+<body>
+<div class="shell">
+<aside class="sidebar">
+  <div class="brand"><span class="logo" aria-hidden="true">▤</span><div>课周<small>学生计划</small></div></div>
+  <nav aria-label="主导航">
+    <button class="nav" data-view="week"><span aria-hidden="true">▤</span>本周待办</button>
+    <button class="nav" data-view="month"><span aria-hidden="true">▦</span>月历</button>
+    <button class="nav" data-view="settings"><span aria-hidden="true">⚙</span>导入与设置</button>
+  </nav>
+  <div class="account"><span class="status-dot"></span><div>电脑端<small id="storage-status">仅保存在此浏览器</small></div></div>
+</aside>
+<main>
+  <header class="top"><span id="breadcrumb">计划 / 本周待办</span><button class="primary" id="add">＋ 新建事项</button></header>
+  <section id="content" aria-live="polite"><p>正在加载计划…</p></section>
+</main>
+</div>
+<dialog id="editor">
+<form id="event-form">
+<header class="dialog-head"><h2 id="edit-heading">新建事项</h2><button type="button" class="icon" id="close" aria-label="关闭">×</button></header>
+<p id="import-help" class="sub" hidden>标题和截止时间来自 Canvas。可在这里调整分类和提醒。</p>
+<label>事项名称<input name="title" required maxlength="160" placeholder="例如：概率作业"></label>
+<div class="form-grid"><label>分类<select name="kind"><option value="ddl">DDL</option><option value="exam">考试</option><option value="event">活动</option></select></label><label>日期与时间<input name="at" type="datetime-local" required></label></div>
+<label>课程或地点 <small>可选</small><input name="course" maxlength="120" placeholder="例如：36-235"></label>
+<fieldset><legend>提前提醒</legend><div class="checks">
+<label><input type="checkbox" name="lead" value="0">准时</label><label><input type="checkbox" name="lead" value="15">15 分钟</label><label><input type="checkbox" name="lead" value="60">1 小时</label><label><input type="checkbox" name="lead" value="1440">1 天</label><label><input type="checkbox" name="lead" value="10080">1 周</label>
+</div></fieldset>
+<label>备注 <small>可选</small><textarea name="note" maxlength="600" rows="2"></textarea></label>
+<p id="form-error" class="error" role="alert"></p>
+<footer class="dialog-actions"><button type="button" class="danger" id="remove" hidden>删除事项</button><button type="submit" class="primary">保存事项</button></footer>
+</form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>
