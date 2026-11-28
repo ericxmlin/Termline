@@ -1,10 +1,10 @@
-# 课周 · GitHub Pages 电脑端
+# Termline · GitHub Pages 电脑端
 
 电脑浏览器里的学生计划。支持周待办、月历、手动录入、完成标记、分项提醒和 Canvas 作业导入。
 
 ## 发布到 GitHub Pages
 
-1. 在 GitHub 新建一个仓库，例如 `campus-week`。
+1. 在 GitHub 新建一个仓库，例如 `Termline`。
 2. 将这个文件夹里的文件上传到仓库的 `main` 分支根目录。确认 `index.html` 在仓库首页能直接看到。
 3. 打开 **Settings → Pages**，将 **Source** 设为 **Deploy from a branch**，选择 **main** 和 **/(root)**，保存。
 4. 在 Pages 设置页面打开 GitHub 显示的链接。普通 GitHub Pages 的网页是公开的，拿到网址的人可以打开空白计划页。每个人的事项独立保存在自己的浏览器。请把个人数据和 Canvas 专属链接留在仓库外。

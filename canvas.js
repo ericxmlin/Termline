@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 const decodeText = value => value.replace(/\\([nN,;\\])/g, (_,c) => /n/i.test(c) ? "\n" : c);
 function isoTime(value, timeZone) {
   const m = /^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)(Z)?)?$/.exec(value);
@@ -18,7 +19,7 @@ function isoTime(value, timeZone) {
   return {at:new Date(guess).toISOString(),allDay:0};
 }
 export function parseFeed(text,tz) {
-  if (!/^BEGIN:VCALENDAR\s*$/m.test(text) || !/^END:VCALENDAR\s*$/m.test(text)) throw Error("Canvas 返回的内容不是有效的日历。");
+  if (!/^BEGIN:VCALENDAR\s*$/m.test(text) || !/^END:VCALENDAR\s*$/m.test(text)) throw Error(t("invalidCalendar"));
   const events = new Map();
   let event, alarm = false, unrecognized = 0, seen = 0;
   for (const line of text.replace(/\r?\n[ \t]/g,"").split(/\r?\n/)) {
@@ -49,6 +50,6 @@ export function parseFeed(text,tz) {
     const [,key,params,value] = match;
     event[key.toUpperCase()] = {value,zone:/;TZID="?([^;"]+)"?/i.exec(params)?.[1]};
   }
-  if (seen && unrecognized === seen) throw Error("这个订阅有日程，但无法识别其中的 Canvas 作业格式。已导入事项保持原样。");
+  if (seen && unrecognized === seen) throw Error(t("unknownCalendar"));
   return [...events.values()];
 }

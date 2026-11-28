@@ -1,29 +1,57 @@
-import { readPlanner, storageKey, saveItem, removeItem, setCompleted, importCanvas } from "./storage.js";
+import { locale, t, setLanguage } from "./i18n.js";
+import { readPlanner, storageKey, kinds, defaultReminders, saveItem, removeItem, setCompleted, importCanvas } from "./storage.js";
 import { calendarFile } from "./calendar.js";
 const $ = (s, root = document) => root.querySelector(s);
 const all = (s, root = document) => [...root.querySelectorAll(s)];
-const types = { ddl: "DDL", exam: "考试", event: "活动" };
 const content = $("#content"), editor = $("#editor"), form = $("#event-form");
-const dateFmt = new Intl.DateTimeFormat("zh-CN", { month:"long", day:"numeric", weekday:"short" });
-const clock = new Intl.DateTimeFormat("zh-CN", { hour:"2-digit", minute:"2-digit", hour12:false });
-const monthFmt = new Intl.DateTimeFormat("zh-CN", { year:"numeric", month:"long" });
+const languagePicker = $("#language-picker");
+const languageOptions = all("[data-language]",languagePicker);
+const languageTrigger = $("summary",languagePicker);
+let dateFmt, clock, monthFmt, weekdayFmt;
+function localizePage() {
+  const lang = locale();
+  document.documentElement.lang = lang;
+  document.title = t("pageTitle");
+  dateFmt = new Intl.DateTimeFormat(lang, {month:"long",day:"numeric",weekday:"short"});
+  clock = new Intl.DateTimeFormat(lang, {hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+  monthFmt = new Intl.DateTimeFormat(lang, {year:"numeric",month:"long"});
+  weekdayFmt = new Intl.DateTimeFormat(lang, {weekday:"short"});
+  for (const element of all("[data-i18n]")) element.textContent = t(element.dataset.i18n);
+  for (const element of all("[data-i18n-attr]")) {
+    const [attribute,key] = element.dataset.i18nAttr.split(":");
+    element.setAttribute(attribute,t(key));
+  }
+  const selectedLanguage = lang === "en-US" ? "en" : "zh-CN";
+  for (const button of languageOptions) {
+    button.setAttribute("aria-pressed",String(button.dataset.language === selectedLanguage));
+  }
+}
 let state = {items:[],lastImport:null}, view = "week", filter = "all", week = 0, toastTimer, currentEdit, storageAvailable = true;
 let month = new Date(), selected = dayKey(new Date());
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[c]);
 const localDate = key => new Date(key + "T12:00:00");
 const eventDate = i => i.allDay ? localDate(i.at) : new Date(i.at);
 const sorted = items => [...items].sort((a,b) => eventDate(a) - eventDate(b) || a.title.localeCompare(b.title));
-const tag = (kind, text = types[kind]) => '<span class="tag ' + kind + '">' + esc(text) + '</span>';
+const tag = (kind, text = t(kind)) => '<span class="tag ' + kind + '">' + esc(text) + '</span>';
 function dayKey(d) { return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-"); }
 function addDays(d,n) { const copy = new Date(d); copy.setDate(copy.getDate()+n); return copy; }
 function startWeek(d) { const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()); return addDays(day,-((day.getDay()+6)%7)); }
-function localInput(d) { return dayKey(d) + "T" + String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0"); }
+function enteredDateTime(date, time) {
+  const match = /^(\d{1,2}):([0-5]\d)$/.exec(time.trim());
+  if (!date || !match || Number(match[1])>23) throw Error(t("invalidTime"));
+  const hour = Number(match[1]), minute = Number(match[2]);
+  const result = new Date(date+"T"+match[1].padStart(2,"0")+":"+match[2]);
+  if (!Number.isFinite(result.getTime()) || dayKey(result)!==date || result.getHours()!==hour || result.getMinutes()!==minute) {
+    throw Error(t("invalidTime"));
+  }
+  return result.toISOString();
+}
 function due(i) { return i.allDay ? eventDate(i).setHours(23,59,0,0) : eventDate(i).getTime(); }
 function toast(message) { const el = $("#toast"); el.textContent = message; el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.hidden = true, 4100); }
 
 function refresh() {
   try { state = readPlanner(); storageAvailable = true; }
-  catch { storageAvailable = false; toast("无法读取浏览器中的事项。"); }
+  catch { storageAvailable = false; toast(t("unreadable")); }
   render();
   reminders();
 }
@@ -33,8 +61,8 @@ function apply(next) {
   reminders();
 }
 function row(i) {
-  const context = [i.allDay ? "全天" : clock.format(eventDate(i)), i.course, i.source === "canvas" ? "Canvas" : "", i.reminders.length ? "提醒 " + i.reminders.length + " 次" : ""].filter(Boolean).join(" · ");
-  return '<div class="row '+(i.done?"done":"")+'"><button class="complete" aria-pressed="'+i.done+'" aria-label="'+(i.done?"恢复待办":"标记完成")+'" data-done="'+esc(i.id)+'">'+(i.done?"✓":"")+'</button><button class="row-info" data-edit="'+esc(i.id)+'"><strong>'+esc(i.title)+'</strong><small>'+esc(context)+'</small></button>'+tag(i.kind)+'</div>';
+  const context = [i.allDay ? t("allDay") : clock.format(eventDate(i)), i.course, i.source === "canvas" ? "Canvas" : "", i.reminders.length ? t("reminderCount",i.reminders.length) : ""].filter(Boolean).join(" · ");
+  return '<div class="row '+(i.done?"done":"")+'"><button class="complete" aria-pressed="'+i.done+'" aria-label="'+(i.done?t("restore"):t("complete"))+'" data-done="'+esc(i.id)+'">'+(i.done?"✓":"")+'</button><button class="row-info" data-edit="'+esc(i.id)+'"><strong>'+esc(i.title)+'</strong><small>'+esc(context)+'</small></button>'+tag(i.kind)+'</div>';
 }
 function grouped(items) {
   const groups = new Map();
@@ -46,18 +74,86 @@ function grouped(items) {
   return [...groups].map(([key, day]) => '<h3 class="day-title">'+esc(dateFmt.format(localDate(key)))+'</h3>'+day.map(row).join("")).join("");
 }
 const empty = message => '<div class="empty">'+esc(message)+'</div>';
+const hourHeight = 52;
+const timelineCardHeight = 38;
+const timeOfDay = date => date.getHours()*60 + date.getMinutes();
+function timelineCard(item, day, placement = "") {
+  const time = item.allDay ? t("allDay") : clock.format(eventDate(item));
+  const label = [dateFmt.format(day),time,t(item.kind),item.title,item.done?t("completed"):""].filter(Boolean).join(" · ");
+  return `<button type="button" class="timeline-card ${item.kind}${item.done?" is-done":""}" data-edit="${esc(item.id)}" title="${esc(label)}" aria-label="${esc(label)}"${placement}><span>${time}</span><strong>${esc(item.title)}</strong></button>`;
+}
+function timedCards(items, day) {
+  const cards = [];
+  let group = [], laneEnds = [];
+  function appendGroup() {
+    for (const {item,top,lane} of group) {
+      const width = 100/laneEnds.length;
+      cards.push(timelineCard(item,day,` style="--card-top:${top}px;--card-left:${lane*width}%;--card-width:${width}%"`));
+    }
+    group = [];
+    laneEnds = [];
+  }
+  for (const item of items) {
+    const top = timeOfDay(eventDate(item))*hourHeight/60;
+    if (laneEnds.length && laneEnds.every(end=>end<=top)) appendGroup();
+    const freeLane = laneEnds.findIndex(end=>end<=top);
+    const lane = freeLane<0 ? laneEnds.length : freeLane;
+    laneEnds[lane] = top+timelineCardHeight+3;
+    group.push({item,top,lane});
+  }
+  appendGroup();
+  return cards.join("");
+}
+function weekTimeline(start, items) {
+  const today = dayKey(new Date());
+  const days = Array.from({length:7},(_,index)=>addDays(start,index));
+  const slots = new Map(days.map(day=>[dayKey(day),{allDay:[],timed:[]}]));
+  const minutes = [];
+  for (const item of sorted(items)) {
+    const date = eventDate(item);
+    const slot = slots.get(dayKey(date));
+    if (item.allDay) slot.allDay.push(item);
+    else { slot.timed.push(item); minutes.push(timeOfDay(date)); }
+  }
+  const headings = days.map(day=>{
+    const current = dayKey(day)===today;
+    return `<div class="timeline-date${current?" timeline-today":""}"${current?' aria-current="date"':""}><span>${weekdayFmt.format(day)}</span><strong>${day.getDate()}</strong></div>`;
+  }).join("");
+  const allDayRow = items.some(item=>item.allDay)
+    ? '<div class="timeline-all-day"><span class="timeline-axis">'+t("allDay")+'</span>'+days.map(day=>`<div>${slots.get(dayKey(day)).allDay.map(item=>timelineCard(item,day)).join("")}</div>`).join("")+'</div>'
+    : "";
+  const labels = Array.from({length:24},(_,hour)=>`<span>${String(hour).padStart(2,"0")}:00</span>`).join("");
+  const columns = days.map(day=>{
+    const key = dayKey(day);
+    const current = key===today;
+    return `<div class="timeline-day${current?" timeline-today":""}" role="group" aria-label="${esc(dateFmt.format(day))}">${timedCards(slots.get(key).timed,day)}</div>`;
+  }).join("");
+  const firstMinute = minutes.length ? Math.min(...minutes) : 9*60;
+  const initialScroll = Math.max(0,Math.floor(firstMinute/60)-1)*hourHeight;
+  return `<section class="panel week-timeline" aria-labelledby="timeline-title">
+    <div class="panel-head"><h2 id="timeline-title">${t("timeline")}</h2><div class="timeline-legend">${kinds.map(kind=>tag(kind)).join("")}</div></div>
+    <div class="timeline-viewport" style="--hour-height:${hourHeight}px;--timeline-card-height:${timelineCardHeight}px">
+      <div class="timeline-grid">
+        <div class="timeline-header"><div class="timeline-dates"><span class="timeline-axis">${t("time")}</span>${headings}</div></div>
+        <div class="timeline-scroll" role="region" aria-label="${t("timelineLabel")}" tabindex="0" data-week-scroll="${dayKey(start)}:${filter}" data-start-scroll="${initialScroll}" data-has-timed="${Boolean(minutes.length)}">
+          ${allDayRow}
+          <div class="timeline-body"><div class="timeline-hours timeline-axis" aria-hidden="true">${labels}</div>${columns}</div>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
 function weekView() {
   const start = addDays(startWeek(new Date()),7*week), end = addDays(start,7);
   const items = state.items.filter(i => eventDate(i) >= start && eventDate(i) < end);
   const visible = filter === "all" ? items : items.filter(i => i.kind === filter);
   const overdue = week === 0 ? state.items.filter(i => !i.done && i.kind === "ddl" && eventDate(i) < start) : [];
   const dateRange = dateFmt.format(start) + " – " + dateFmt.format(addDays(end,-1));
-  const filters = Object.entries({ all:"全部", ...types }).map(([key,label]) => '<button class="chip" data-filter="'+key+'" aria-pressed="'+(filter===key)+'">'+label+'</button>').join("");
-  return `<div class="hero"><div><h1>${week === 0 ? "本周待办" : "每周待办"}</h1><p class="sub">${esc(dateRange)}</p></div><div class="tools"><button class="icon" data-move="-1" aria-label="上一周">‹</button><button class="secondary" data-reset>本周</button><button class="icon" data-move="1" aria-label="下一周">›</button></div></div>
-  <div class="summary"><div class="stat"><span>本周事项</span><strong>${items.length}</strong></div><div class="stat"><span>待完成</span><strong>${items.filter(i=>!i.done).length}</strong></div><div class="stat"><span>已完成</span><strong>${items.filter(i=>i.done).length}</strong></div></div>
-  <div class="layout"><section class="panel"><div class="panel-head"><h2>每日日程</h2><div class="filters">${filters}</div></div>${overdue.length && (filter==="all" || filter==="ddl") ? '<h3 class="day-title">往周逾期</h3>'+sorted(overdue).map(row).join("") : ""}${visible.length ? grouped(visible) : empty("这周没有符合筛选的事项。")}</section>
-  <div class="side-stack"><section class="panel"><div class="panel-head"><h2>Canvas 作业</h2></div><div class="panel-body"><p class="sub">${state.lastImport ? "重新导入可以更新作业截止时间。" : "导入 Canvas 日历文件，查看作业截止时间。"}</p><button class="secondary" data-settings>导入 Canvas</button></div></section>
-  <section class="panel"><div class="panel-head"><h2>接下来</h2></div>${sorted(state.items.filter(i=>!i.done && due(i)>=Date.now())).slice(0,3).map(row).join("") || empty("暂无即将到期事项。")}</section></div></div>`;
+  const filters = ["all", ...kinds].map(key => '<button class="chip" data-filter="'+key+'" aria-pressed="'+(filter===key)+'">'+t(key)+'</button>').join("");
+  return `<div class="hero"><div><h1>${t("week")}</h1><p class="sub">${esc(dateRange)}</p></div><div class="tools"><button class="icon" data-move="-1" aria-label="${t("previousWeek")}">‹</button><button class="secondary" data-reset>${t("currentWeek")}</button><button class="icon" data-move="1" aria-label="${t("nextWeek")}">›</button></div></div>
+  <div class="summary"><div class="stat"><span>${t("items")}</span><strong>${items.length}</strong></div><div class="stat"><span>${t("pending")}</span><strong>${items.filter(i=>!i.done).length}</strong></div><div class="stat"><span>${t("completed")}</span><strong>${items.filter(i=>i.done).length}</strong></div></div>
+  <section class="panel"><div class="panel-head"><h2>${t("daily")}</h2><div class="filters">${filters}</div></div>${overdue.length && (filter==="all" || filter==="ddl") ? '<h3 class="day-title">'+t("overdue")+'</h3>'+sorted(overdue).map(row).join("") : ""}${visible.length ? grouped(visible) : empty(t("emptyWeek"))}</section>
+  ${weekTimeline(start,visible)}`;
 }
 function monthView() {
   const first = startWeek(new Date(month.getFullYear(),month.getMonth(),1));
@@ -69,51 +165,65 @@ function monthView() {
   }
   const grid = days.map(d=>{
     const key = dayKey(d), items = buckets.get(key)||[];
-    return '<button class="cell '+(d.getMonth()===month.getMonth()?"":"out ")+(key===dayKey(new Date())?"today":"")+'" aria-pressed="'+(key===selected)+'" aria-label="'+esc(dateFmt.format(d)+"，"+items.length+" 项")+'" data-day="'+key+'"><strong>'+d.getDate()+'</strong>'+items.slice(0,2).map(i=>tag(i.kind,i.title)).join("")+(items.length>2?'<small>+'+(items.length-2)+'</small>':"")+'</button>';
+    return '<button class="cell '+(d.getMonth()===month.getMonth()?"":"out ")+(key===dayKey(new Date())?"today":"")+'" aria-pressed="'+(key===selected)+'" aria-label="'+esc(dateFmt.format(d)+" · "+t("itemCount",items.length))+'" data-day="'+key+'"><strong>'+d.getDate()+'</strong>'+items.slice(0,2).map(i=>tag(i.kind,i.title)).join("")+(items.length>2?'<small>+'+(items.length-2)+'</small>':"")+'</button>';
   }).join("");
-  return `<div class="hero"><div><h1>月历</h1><p class="sub">${esc(monthFmt.format(month))}</p></div><div class="tools"><button class="icon" data-move="-1" aria-label="上个月">‹</button><button class="secondary" data-reset>今天</button><button class="icon" data-move="1" aria-label="下个月">›</button></div></div><section class="panel calendar">${["一","二","三","四","五","六","日"].map(d=>'<div class="weekday">'+d+'</div>').join("")}${grid}</section><div class="legend">${Object.keys(types).map(k=>tag(k)).join("")}</div><section class="panel details"><div class="panel-head"><h2>${esc(dateFmt.format(localDate(selected)))}</h2><button class="secondary" data-add-day>添加事项</button></div>${(buckets.get(selected)||[]).map(row).join("")||empty("这一天没有事项。")}</section>`;
+  return `<div class="hero"><div><h1>${t("month")}</h1><p class="sub">${esc(monthFmt.format(month))}</p></div><div class="tools"><button class="icon" data-move="-1" aria-label="${t("previousMonth")}">‹</button><button class="secondary" data-reset>${t("today")}</button><button class="icon" data-move="1" aria-label="${t("nextMonth")}">›</button></div></div><section class="panel calendar">${Array.from({length:7},(_,index)=>weekdayFmt.format(addDays(first,index))).map(d=>'<div class="weekday">'+esc(d)+'</div>').join("")}${grid}</section><div class="legend">${kinds.map(k=>tag(k)).join("")}</div><section class="panel details"><div class="panel-head"><h2>${esc(dateFmt.format(localDate(selected)))}</h2><button class="secondary" data-add-day>${t("addOnDay")}</button></div>${(buckets.get(selected)||[]).map(row).join("")||empty(t("emptyDay"))}</section>`;
 }
 function settingsView() {
   const count = state.items.filter(item=>item.source==="canvas").length;
-  return `<div class="hero"><div><h1>导入与设置</h1><p class="sub">事项保存在此浏览器。换设备或清除网站数据后，需要重新录入或导入。</p></div></div>
+  return `<div class="hero"><div><h1>${t("settings")}</h1><p class="sub">${t("storageHelp")}</p></div></div>
   <div class="settings-grid">
-  <section class="panel"><div class="panel-head"><h2>Canvas 作业</h2></div><div class="panel-body">
-  <p class="sub">在 Canvas 的 Calendar 中打开 Calendar Feed，下载 .ics 文件后在此导入。Canvas 改期后，下载新文件并重新导入。</p>
-  <form id="canvas-form"><label>Canvas 日历文件<input name="calendar" type="file" accept=".ics,text/calendar" required></label><div class="tools"><button class="primary" type="submit">导入作业</button></div></form>
-  <p class="sub" id="canvas-status">${state.lastImport ? "最近导入 "+esc(new Date(state.lastImport).toLocaleString("zh-CN"))+" · "+count+" 条作业" : "尚未导入"}</p></div></section>
-  <section class="panel"><div class="panel-head"><h2>提醒</h2></div><div class="panel-body">
-  <p class="sub">网页打开时会检查提醒。要在关闭网页后收到提醒，可以把未完成事项和提醒导入系统日历。</p>
-  <div class="tools"><button class="secondary" data-notifications>启用桌面通知</button><button class="secondary" data-export>导出日历提醒</button></div>
+  <section class="panel"><div class="panel-head"><h2>${t("canvas")}</h2></div><div class="panel-body">
+  <p class="sub">${t("canvasHelp")}</p>
+  <form id="canvas-form"><label>${t("canvasFile")}<input name="calendar" type="file" accept=".ics,text/calendar" required></label><div class="tools"><button class="primary" type="submit">${t("import")}</button></div></form>
+  <p class="sub" id="canvas-status">${state.lastImport ? t("lastImport")+" "+esc(new Date(state.lastImport).toLocaleString(locale()))+" · "+t("assignmentCount",count) : t("noImport")}</p></div></section>
+  <section class="panel"><div class="panel-head"><h2>${t("remindersHeading")}</h2></div><div class="panel-body">
+  <p class="sub">${t("remindersHelp")}</p>
+  <div class="tools"><button class="secondary" data-notifications>${t("notifications")}</button><button class="secondary" data-test-notification>${t("testNotification")}</button><button class="secondary" data-export>${t("export")}</button></div>
   </div></section></div>`;
 }
 function render() {
-  const names = {week:"本周待办",month:"月历",settings:"导入与设置"};
-  $("#breadcrumb").textContent = "课周 / " + names[view];
-  $("#storage-status").textContent = storageAvailable ? "仅保存在此浏览器" : "浏览器存储不可用";
+  $("#breadcrumb").textContent = "Termline / " + t(view);
+  $("#storage-status").textContent = storageAvailable ? t("localOnly") : t("storageUnavailable");
   for (const nav of all("[data-view]")) {
     if (nav.dataset.view === view) nav.setAttribute("aria-current","page"); else nav.removeAttribute("aria-current");
   }
+  const previous = $(".timeline-scroll",content);
+  const previousTop = previous?.scrollTop, previousLeft = $(".timeline-viewport",content)?.scrollLeft;
   content.innerHTML = ({week:weekView,month:monthView,settings:settingsView})[view]();
+  const timeline = $(".timeline-scroll",content);
+  if (timeline) {
+    const sameView = previous?.dataset.weekScroll===timeline.dataset.weekScroll;
+    const firstTimedItem = sameView && previous.dataset.hasTimed==="false" && timeline.dataset.hasTimed==="true";
+    timeline.scrollTop = sameView && !firstTimedItem ? previousTop : Number(timeline.dataset.startScroll);
+    if (sameView) $(".timeline-viewport",content).scrollLeft = previousLeft;
+  }
 }
 function openEditor(item, date) {
   currentEdit = item;
   form.reset();
   $("#form-error").textContent = "";
-  $("#edit-heading").textContent = item ? "编辑事项" : "新建事项";
+  $("#edit-heading").textContent = item ? t("edit") : t("add");
   const imported = item?.source === "canvas";
   $("#import-help").hidden = !imported;
   $("#remove").hidden = !item || imported;
   form.elements.title.readOnly = Boolean(imported);
-  form.elements.at.readOnly = Boolean(imported);
+  form.elements.date.readOnly = Boolean(imported);
+  form.elements.time.readOnly = Boolean(imported);
+  $("#time-picker").open = false;
+  $("#time-picker").hidden = Boolean(imported);
   const d = date ? localDate(date) : new Date();
   d.setHours(23,59,0,0);
   form.elements.title.value = item?.title || "";
   form.elements.kind.value = item?.kind || "ddl";
-  form.elements.at.value = localInput(item ? eventDate(item) : d);
+  const start = item ? eventDate(item) : d;
+  form.elements.date.value = dayKey(start);
+  form.elements.time.value = item?.allDay ? t("allDay") : clock.format(start);
+  form.elements.pickedTime.value = item?.allDay ? "" : clock.format(start);
   form.elements.course.value = item?.course || "";
   form.elements.note.value = item?.note || "";
   form.elements.course.readOnly = Boolean(imported);
-  for (const box of all("[name=lead]",form)) box.checked = (item?.reminders || [1440]).includes(Number(box.value));
+  for (const box of all("[name=lead]",form)) box.checked = (item?.reminders || defaultReminders).includes(Number(box.value));
   editor.showModal();
 }
 async function action(button, fn) {
@@ -123,9 +233,16 @@ async function action(button, fn) {
 $("#add").onclick = () => openEditor(null,view==="month"?selected:null);
 $("#close").onclick = () => editor.close();
 $("#remove").onclick = e => {
-  if (confirm("确定删除这条事项？")) action(e.currentTarget, async()=>{
-    apply(removeItem(currentEdit.id)); editor.close(); toast("已删除");
+  if (confirm(t("confirmDelete"))) action(e.currentTarget, async()=>{
+    apply(removeItem(currentEdit.id)); editor.close(); toast(t("deleted"));
   });
+};
+form.elements.pickedTime.oninput = () => {
+  if (form.elements.pickedTime.value) form.elements.time.value = form.elements.pickedTime.value;
+};
+form.elements.time.oninput = () => {
+  const value = form.elements.time.value.trim();
+  form.elements.pickedTime.value = value.length === 4 ? "0"+value : value;
 };
 form.onsubmit = async e => {
   e.preventDefault();
@@ -133,9 +250,9 @@ form.onsubmit = async e => {
   button.disabled = true;
   const fields = new FormData(form);
   try {
-    const body = {title:fields.get("title"),kind:fields.get("kind"),course:fields.get("course"),note:fields.get("note"),at:new Date(fields.get("at")).toISOString(),reminders:fields.getAll("lead").map(Number)};
+    const body = {title:fields.get("title"),kind:fields.get("kind"),course:fields.get("course"),note:fields.get("note"),at:currentEdit?.source === "canvas" ? currentEdit.at : enteredDateTime(fields.get("date"),fields.get("time")),reminders:fields.getAll("lead").map(Number)};
     apply(saveItem(currentEdit?.id,body));
-    editor.close(); toast("已保存");
+    editor.close(); toast(t("saved"));
   } catch (error) { $("#form-error").textContent = error.message; }
   finally { button.disabled = false; }
 };
@@ -143,7 +260,7 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("button");
   if (!b) return;
   const d = b.dataset;
-  if (d.view || "settings" in d) { view = d.view || "settings"; render(); return; }
+  if (d.view) { view = d.view; render(); return; }
   if (d.filter) { filter = d.filter; render(); }
   if (d.move) {
     if (view === "week") week+=Number(d.move);
@@ -158,19 +275,23 @@ document.addEventListener("click", async e => {
     const item = state.items.find(i=>i.id===d.done);
     if (!item) return;
     apply(setCompleted(d.done,!item.done));
-    toast(item.done?"已恢复待办":"已标记完成");
+    toast(item.done?t("restored"):t("completedToast"));
   });
-  if ("notifications" in d) action(b,async()=>{
-    if (!("Notification" in window)) throw Error("此浏览器不支持桌面通知。");
+  if ("notifications" in d || "testNotification" in d) action(b,async()=>{
+    if (!("Notification" in window)) throw Error(t("notificationUnsupported"));
     const permission = await Notification.requestPermission();
-    toast(permission === "granted" ? "已启用桌面通知。请保持网页打开。" : "请在浏览器设置中允许通知。");
-    await reminders();
+    if (permission !== "granted") { toast(t("notificationDenied")); return; }
+    if ("testNotification" in d) {
+      await showDesktopNotification(t("testNotificationBody"));
+      toast(t("testNotificationSent"));
+    } else toast(t("notificationGranted"));
+    reminders();
   });
   if ("export" in d) {
     const url = URL.createObjectURL(new Blob([calendarFile(state.items)],{type:"text/calendar;charset=utf-8"}));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "campus-week.ics";
+    link.download = "termline.ics";
     link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
@@ -180,36 +301,94 @@ document.addEventListener("submit", e=>{
   e.preventDefault();
   const file = e.target.elements.calendar.files[0];
   action(e.submitter,async()=>{
-    if (!file?.size || file.size>4000000) throw Error("请选择 4 MB 以内的 Canvas 日历文件。");
+    if (!file?.size || file.size>4000000) throw Error(t("fileSize"));
     apply(importCanvas(await file.text(),Intl.DateTimeFormat().resolvedOptions().timeZone));
-    toast("Canvas 作业已导入");
+    toast(t("imported"));
   });
 });
-let service;
-if ("serviceWorker" in navigator) service = navigator.serviceWorker.register("./sw.js").catch(()=>null);
-const seenReminders = new Set();
-async function reminders() {
+const service = "serviceWorker" in navigator ? navigator.serviceWorker.register("./sw.js").catch(()=>null) : null;
+async function showDesktopNotification(message, tag) {
+  const icon = new URL("./icon-192.png",import.meta.url).href;
+  const registration = await service;
+  try {
+    if (registration?.active) await registration.showNotification("Termline",{body:message,tag,icon});
+    else new Notification("Termline",{body:message,tag,icon});
+  } catch {
+    throw Error(t("notificationFailed"));
+  }
+}
+const shownInPage = new Set(), sentToDesktop = new Set();
+const reminderBanner = $("#reminder-banner");
+let reminderTimer;
+$("#dismiss-reminder").onclick = () => {
+  reminderBanner.hidden = true;
+  $("#reminder-message").replaceChildren();
+};
+function reminders() {
+  clearTimeout(reminderTimer);
   if (!storageAvailable) return;
   const now = Date.now();
+  let nextReminder = Infinity;
+  const desktopAllowed = "Notification" in window && Notification.permission==="granted";
   for (const item of state.items) {
     if (item.done) continue;
     for (const lead of item.reminders) {
       const time = due(item)-lead*60000;
-      if (time > now || now-time > 10*60000) continue;
+      if (time > now) {
+        nextReminder = Math.min(nextReminder,time);
+        continue;
+      }
+      if (now-time > 10*60000) continue;
       const key = "reminder:"+item.id+":"+time;
-      if (document.hidden && !("Notification" in window && Notification.permission==="granted")) continue;
-      if (seenReminders.has(key)) continue;
-      seenReminders.add(key);
-      const message = item.title+" · "+(lead?"即将到期":"到期提醒");
-      toast(message);
-      if ("Notification" in window && Notification.permission==="granted") {
-        const reg = await service;
-        if (reg) await reg.showNotification("课周", {body:message,tag:key,icon:new URL("./icon-192.png",import.meta.url).href}).catch(()=>{});
+      const message = item.title+" · "+(lead?t("dueSoon"):t("dueNow"));
+      if (!shownInPage.has(key)) {
+        shownInPage.add(key);
+        const entry = document.createElement("div");
+        entry.textContent = message;
+        $("#reminder-message").append(entry);
+        reminderBanner.hidden = false;
+      }
+      if (desktopAllowed && !sentToDesktop.has(key)) {
+        sentToDesktop.add(key);
+        showDesktopNotification(message,key).catch(()=>toast(t("notificationFailed")));
       }
     }
   }
+  if (Number.isFinite(nextReminder)) {
+    reminderTimer = setTimeout(reminders, Math.max(0, Math.min(25000,nextReminder-Date.now())));
+  }
 }
+function closeLanguageMenu() {
+  languagePicker.open = false;
+  languageTrigger.focus();
+}
+for (const button of languageOptions) {
+  button.onclick = () => {
+    if (button.getAttribute("aria-pressed") !== "true") {
+      setLanguage(button.dataset.language);
+      localizePage();
+      $("#toast").hidden = true;
+      render();
+    }
+    closeLanguageMenu();
+  };
+}
+languagePicker.addEventListener("keydown",event=>{
+  if (event.key === "Escape" && languagePicker.open) {
+    event.preventDefault();
+    closeLanguageMenu();
+  }
+});
+document.addEventListener("click",event=>{
+  if (languagePicker.open && !languagePicker.contains(event.target)) languagePicker.open = false;
+});
+localizePage();
 refresh();
-setInterval(reminders,25000);
 window.addEventListener("storage",event=>{ if (event.key===storageKey && !editor.open) refresh(); });
-document.addEventListener("visibilitychange",()=>{ if (!document.hidden && !editor.open) refresh(); });
+document.addEventListener("visibilitychange",()=>{
+  if (!document.hidden) {
+    if (!editor.open) refresh();
+    else reminders();
+  }
+});
+window.addEventListener("focus",reminders);

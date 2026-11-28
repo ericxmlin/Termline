@@ -1,7 +1,7 @@
 const escapeIcs = value => value.replace(/\\/g,"\\\\").replace(/\r?\n/g,"\\n").replace(/[,;]/g,char=>"\\"+char);
 const stamp = i => new Date(i).toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z");
 export function calendarFile(items) {
-  const now = stamp(Date.now()), lines = ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Campus Week//Planner//ZH","CALSCALE:GREGORIAN","X-WR-CALNAME:课周"];
+  const now = stamp(Date.now()), lines = ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Termline//Planner//ZH","CALSCALE:GREGORIAN","X-WR-CALNAME:Termline"];
   for (const i of items.filter(i=>!i.done)) {
     const summary=escapeIcs(i.title);
     lines.push("BEGIN:VEVENT","UID:"+encodeURIComponent(i.id)+"@campus-week","DTSTAMP:"+now,i.allDay ? "DTSTART;VALUE=DATE:"+i.at.replace(/-/g,"") : "DTSTART:"+stamp(i.at),"SUMMARY:"+summary);
