@@ -1,5 +1,5 @@
 import { locale, t, setLanguage } from "./i18n.js";
-import { readPlanner, storageKey, kinds, saveItem, removeItem, setCompleted, importCanvas, importSchedule } from "./storage.js";
+import { readPlanner, storageKey, kinds, itemEnd, saveItem, removeItem, setCompleted, importCanvas, importSchedule } from "./storage.js";
 import { calendarFile } from "./calendar.js";
 const $ = (s, root = document) => root.querySelector(s);
 const all = (s, root = document) => [...root.querySelectorAll(s)];
@@ -67,7 +67,9 @@ function apply(next) {
 }
 function row(i) {
   const count = reminderTimes(i).size;
-  const context = [i.allDay ? t("allDay") : clock.format(eventDate(i)), i.course, i.source === "canvas" ? "Canvas" : "", count ? t("reminderCount",count) : ""].filter(Boolean).join(" · ");
+  const end = itemEnd(i);
+  const time = i.allDay ? t("allDay") : clock.format(eventDate(i))+(end ? " – "+(dayKey(end)===dayKey(eventDate(i)) ? "" : dateFmt.format(end)+" ")+clock.format(end) : "");
+  const context = [time, i.course, i.source === "canvas" ? "Canvas" : "", count ? t("reminderCount",count) : ""].filter(Boolean).join(" · ");
   return '<div class="row '+(i.done?"done":"")+'"><button class="complete" aria-pressed="'+i.done+'" aria-label="'+(i.done?t("restore"):t("complete"))+'" data-done="'+esc(i.id)+'">'+(i.done?"✓":"")+'</button><button class="row-info" data-edit="'+esc(i.id)+'"><strong>'+esc(i.title)+'</strong><small>'+esc(context)+'</small></button>'+tag(i.kind)+'</div>';
 }
 function grouped(items) {
@@ -83,29 +85,29 @@ const empty = message => '<div class="empty">'+esc(message)+'</div>';
 const hourHeight = 52;
 const timelineCardHeight = 38;
 const timeOfDay = date => date.getHours()*60 + date.getMinutes();
-function timelineCard(item, day, placement = "") {
-  const time = item.allDay ? t("allDay") : clock.format(eventDate(item));
+function timelineCard(item, day, time, placement = "", compact = false) {
   const label = [dateFmt.format(day),time,t(item.kind),calendarTitle(item),item.done?t("completed"):""].filter(Boolean).join(" · ");
-  return `<button type="button" class="timeline-card ${item.kind}${item.done?" is-done":""}" data-edit="${esc(item.id)}" title="${esc(label)}" aria-label="${esc(label)}"${placement}><span>${time}</span><strong>${esc(calendarTitle(item))}</strong></button>`;
+  return `<button type="button" class="timeline-card ${item.kind}${item.done?" is-done":""}${compact?" timeline-card-compact":""}" data-edit="${esc(item.id)}" title="${esc(label)}" aria-label="${esc(label)}"${placement}><span>${time}</span><strong>${esc(calendarTitle(item))}</strong></button>`;
 }
-function timedCards(items, day) {
+function timedCards(entries, day) {
   const cards = [];
   let group = [], laneEnds = [];
   function appendGroup() {
-    for (const {item,top,lane} of group) {
+    for (const {item,time,top,height,lane} of group) {
       const width = 100/laneEnds.length;
-      cards.push(timelineCard(item,day,` style="--card-top:${top}px;--card-left:${lane*width}%;--card-width:${width}%"`));
+      cards.push(timelineCard(item,day,time,` style="--card-top:${top}px;--card-height:${height}px;--card-left:${lane*width}%;--card-width:${width}%"`,height<32));
     }
     group = [];
     laneEnds = [];
   }
-  for (const item of items) {
-    const top = timeOfDay(eventDate(item))*hourHeight/60;
+  for (const entry of entries.sort((a,b)=>a.minute-b.minute)) {
+    const top = entry.minute*hourHeight/60;
+    const height = entry.endMinute===null ? timelineCardHeight : Math.max(5,(entry.endMinute-entry.minute)*hourHeight/60);
     if (laneEnds.length && laneEnds.every(end=>end<=top)) appendGroup();
     const freeLane = laneEnds.findIndex(end=>end<=top);
     const lane = freeLane<0 ? laneEnds.length : freeLane;
-    laneEnds[lane] = top+timelineCardHeight+3;
-    group.push({item,top,lane});
+    laneEnds[lane] = top+height;
+    group.push({...entry,top,height,lane});
   }
   appendGroup();
   return cards.join("");
@@ -114,19 +116,36 @@ function weekTimeline(start, items) {
   const today = dayKey(new Date());
   const days = Array.from({length:7},(_,index)=>addDays(start,index));
   const slots = new Map(days.map(day=>[dayKey(day),{allDay:[],timed:[]}]));
-  const minutes = [];
+  let firstMinute = Infinity;
   for (const item of sorted(items)) {
     const date = eventDate(item);
-    const slot = slots.get(dayKey(date));
-    if (item.allDay) slot.allDay.push(item);
-    else { slot.timed.push(item); minutes.push(timeOfDay(date)); }
+    const end = itemEnd(item);
+    if (!end) {
+      const slot = slots.get(dayKey(date));
+      if (item.allDay) slot.allDay.push(item);
+      else {
+        const minute = timeOfDay(date);
+        slot.timed.push({item,minute,endMinute:null,time:clock.format(date)});
+        firstMinute = Math.min(firstMinute,minute);
+      }
+      continue;
+    }
+    for (const day of days) {
+      const next = addDays(day,1);
+      if (date>=next || end<=day) continue;
+      const minute = date<day ? 0 : timeOfDay(date);
+      const endMinute = end>=next ? 1440 : timeOfDay(end);
+      const time = (date<day ? "00:00" : clock.format(date))+" – "+(end>=next ? "24:00" : clock.format(end));
+      slots.get(dayKey(day)).timed.push({item,minute,endMinute,time});
+      firstMinute = Math.min(firstMinute,minute);
+    }
   }
   const headings = days.map(day=>{
     const current = dayKey(day)===today;
     return `<div class="timeline-date${current?" timeline-today":""}"${current?' aria-current="date"':""}><span>${weekdayFmt.format(day)}</span><strong>${day.getDate()}</strong></div>`;
   }).join("");
   const allDayRow = items.some(item=>item.allDay)
-    ? '<div class="timeline-all-day"><span class="timeline-axis">'+t("allDay")+'</span>'+days.map(day=>`<div>${slots.get(dayKey(day)).allDay.map(item=>timelineCard(item,day)).join("")}</div>`).join("")+'</div>'
+    ? '<div class="timeline-all-day"><span class="timeline-axis">'+t("allDay")+'</span>'+days.map(day=>`<div>${slots.get(dayKey(day)).allDay.map(item=>timelineCard(item,day,t("allDay"))).join("")}</div>`).join("")+'</div>'
     : "";
   const labels = Array.from({length:24},(_,hour)=>`<span>${String(hour).padStart(2,"0")}:00</span>`).join("");
   const columns = days.map(day=>{
@@ -134,14 +153,14 @@ function weekTimeline(start, items) {
     const current = key===today;
     return `<div class="timeline-day${current?" timeline-today":""}" role="group" aria-label="${esc(dateFmt.format(day))}">${timedCards(slots.get(key).timed,day)}</div>`;
   }).join("");
-  const firstMinute = minutes.length ? Math.min(...minutes) : 9*60;
-  const initialScroll = Math.max(0,Math.floor(firstMinute/60)-1)*hourHeight;
+  const hasTimed = Number.isFinite(firstMinute);
+  const initialScroll = Math.max(0,Math.floor((hasTimed?firstMinute:9*60)/60)-1)*hourHeight;
   return `<section class="panel week-timeline" aria-labelledby="timeline-title">
     <div class="panel-head"><h2 id="timeline-title">${t("timeline")}</h2><div class="timeline-legend">${kinds.map(kind=>tag(kind)).join("")}</div></div>
     <div class="timeline-viewport" style="--hour-height:${hourHeight}px;--timeline-card-height:${timelineCardHeight}px">
       <div class="timeline-grid">
         <div class="timeline-header"><div class="timeline-dates"><span class="timeline-axis">${t("time")}</span>${headings}</div></div>
-        <div class="timeline-scroll" role="region" aria-label="${t("timelineLabel")}" tabindex="0" data-week-scroll="${dayKey(start)}:${filter}" data-start-scroll="${initialScroll}" data-has-timed="${Boolean(minutes.length)}">
+        <div class="timeline-scroll" role="region" aria-label="${t("timelineLabel")}" tabindex="0" data-week-scroll="${dayKey(start)}:${filter}" data-start-scroll="${initialScroll}" data-has-timed="${hasTimed}">
           ${allDayRow}
           <div class="timeline-body"><div class="timeline-hours timeline-axis" aria-hidden="true">${labels}</div>${columns}</div>
         </div>
@@ -153,6 +172,9 @@ function weekView() {
   const start = addDays(startWeek(new Date()),7*week), end = addDays(start,7);
   const items = state.items.filter(i => eventDate(i) >= start && eventDate(i) < end);
   const visible = filter === "all" ? items : items.filter(i => i.kind === filter);
+  const timelineItems = visible.concat(state.items.filter(item=>
+    (filter==="all" || item.kind===filter) && eventDate(item)<start && itemEnd(item)>start
+  ));
   const future = state.items.filter(item=>eventDate(item)>=end && (filter==="all" || item.kind===filter));
   const futurePanel = future.length ? `<details class="panel future-panel" id="future-items"${futureExpanded?" open":""}><summary class="panel-head"><strong>${t("upcoming")}</strong><span>${t("itemCount",future.length)}</span></summary>${grouped(future)}</details>` : "";
   const overdue = week === 0 ? state.items.filter(i => !i.done && i.kind === "ddl" && eventDate(i) < start) : [];
@@ -162,7 +184,7 @@ function weekView() {
   <div class="summary"><div class="stat"><span>${t("items")}</span><strong>${items.length}</strong></div><div class="stat"><span>${t("pending")}</span><strong>${items.filter(i=>!i.done).length}</strong></div><div class="stat"><span>${t("completed")}</span><strong>${items.filter(i=>i.done).length}</strong></div></div>
   <section class="panel"><div class="panel-head"><h2>${t("daily")}</h2><div class="filters">${filters}</div></div>${overdue.length && (filter==="all" || filter==="ddl") ? '<h3 class="day-title">'+t("overdue")+'</h3>'+sorted(overdue).map(row).join("") : ""}${visible.length ? grouped(visible) : empty(t("emptyWeek"))}</section>
   ${futurePanel}
-  ${weekTimeline(start,visible)}`;
+  ${weekTimeline(start,timelineItems)}`;
 }
 function monthView() {
   const first = startWeek(new Date(month.getFullYear(),month.getMonth(),1));
@@ -215,6 +237,12 @@ function render() {
     if (sameView) $(".timeline-viewport",content).scrollLeft = previousLeft;
   }
 }
+function showEventFields() {
+  const isEvent = form.elements.itemType.value==="event";
+  $("#event-fields").hidden = !isEvent;
+  $("#duration-field").hidden = Boolean(currentEdit?.allDay);
+  form.elements.duration.disabled = !isEvent || Boolean(currentEdit?.allDay);
+}
 function openEditor(item, date) {
   currentEdit = item;
   form.reset();
@@ -229,7 +257,10 @@ function openEditor(item, date) {
   const d = date ? localDate(date) : new Date();
   d.setHours(23,59,0,0);
   form.elements.title.value = item?.title || "";
-  form.elements.kind.value = item?.kind || "ddl";
+  form.elements.itemType.value = item && item.kind!=="ddl" ? "event" : "ddl";
+  form.elements.eventKind.value = item?.kind && item.kind!=="ddl" ? item.kind : "event";
+  form.elements.duration.value = item?.duration || "";
+  showEventFields();
   const start = item ? eventDate(item) : d;
   form.elements.date.value = dayKey(start);
   form.elements.time.value = item?.allDay ? t("allDay") : clock.format(start);
@@ -267,6 +298,7 @@ $("#remove").onclick = e => {
     apply(removeItem(currentEdit.id)); editor.close(); toast(t("deleted"));
   });
 };
+form.elements.itemType.onchange = showEventFields;
 form.onsubmit = async e => {
   e.preventDefault();
   const button = e.submitter;
@@ -281,8 +313,8 @@ form.onsubmit = async e => {
     const at = currentEdit?.source === "canvas" ? currentEdit.at
       : currentEdit?.allDay ? date : enteredDateTime(date,fields.get("time"));
     const body = {
-      title:fields.get("title"),kind:fields.get("kind"),course:fields.get("course"),note:fields.get("note"),
-      at,reminderAt,reminders:fields.getAll("lead").map(Number)
+      title:fields.get("title"),kind:fields.get("itemType")==="ddl" ? "ddl" : fields.get("eventKind"),course:fields.get("course"),note:fields.get("note"),
+      at,duration:Number(fields.get("duration")),reminderAt,reminders:fields.getAll("lead").map(Number)
     };
     apply(saveItem(currentEdit?.id,body));
     editor.close(); toast(t("saved"));

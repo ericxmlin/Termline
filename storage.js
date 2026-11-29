@@ -5,6 +5,11 @@ const folder = new URL("./", import.meta.url).pathname;
 export const storageKey = "campus-week:desktop:" + folder;
 export const kinds = ["ddl","exam","study","research","event"];
 const maxReminderMinutes = 365*24*60;
+export function itemEnd(item) {
+  if (item.kind === "ddl" || item.allDay || !Number.isSafeInteger(item.duration) || item.duration<=0) return null;
+  const end = new Date(Date.parse(item.at)+item.duration*60000);
+  return Number.isFinite(end.getTime()) ? end : null;
+}
 const validReminder = minutes => Number.isSafeInteger(minutes) && minutes>=0 && minutes<=maxReminderMinutes;
 const clean = (value, length) => typeof value === "string" ? value.trim().slice(0,length) : "";
 const empty = () => ({items:[],lastImport:null});
@@ -40,6 +45,11 @@ export function saveItem(id, input, storage = localStorage) {
       source:previous?.source || "manual",
       ...(reminderAt ? {reminderAt:new Date(reminderAt).toISOString()} : {})
     };
+    const duration = input.duration ?? previous?.duration;
+    if (item.kind!=="ddl" && !item.allDay && duration !== undefined && duration !== 0) {
+      item.duration = duration;
+      if (!itemEnd(item)) throw Error(t("invalidDuration"));
+    }
     return {...data,items:id ? data.items.map(i=>i.id===id?item:i) : [...data.items,item]};
   },storage);
 }
@@ -73,10 +83,13 @@ export function importSchedule(text, timezone, storage = localStorage) {
     const items = new Map(data.items.map(item=>[item.id,item]));
     for (const event of events) {
       if (items.has(event.id)) continue;
-      items.set(event.id,{
-        ...event, kind:kinds.includes(event.kind) ? event.kind : "event",
+      const {duration,...fields} = event;
+      const item = {
+        ...fields, kind:kinds.includes(event.kind) ? event.kind : "event",
         allDay:Boolean(event.allDay), reminders:[...new Set(event.reminders.filter(validReminder))]
-      });
+      };
+      if (itemEnd({...item,duration})) item.duration = duration;
+      items.set(event.id,item);
       added++;
     }
     return {...data,items:[...items.values()]};

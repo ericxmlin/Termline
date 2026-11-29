@@ -1,3 +1,5 @@
+import { itemEnd } from "./storage.js";
+
 const escapeIcs = value => value.replace(/\\/g,"\\\\").replace(/\r?\n/g,"\\n").replace(/[,;]/g,char=>"\\"+char);
 const stamp = i => new Date(i).toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z");
 export function calendarFile(items, {includeCompleted=false}={}) {
@@ -5,6 +7,8 @@ export function calendarFile(items, {includeCompleted=false}={}) {
   for (const i of items.filter(i=>includeCompleted || !i.done)) {
     const summary=escapeIcs(i.title);
     lines.push("BEGIN:VEVENT","UID:"+encodeURIComponent(i.id)+"@campus-week","DTSTAMP:"+now,i.allDay ? "DTSTART;VALUE=DATE:"+i.at.replace(/-/g,"") : "DTSTART:"+stamp(i.at),"SUMMARY:"+summary);
+    const end = itemEnd(i);
+    if (end) lines.push("DTEND:"+stamp(end));
     lines.push("X-TERMLINE-ID:"+escapeIcs(i.id),"X-TERMLINE-KIND:"+i.kind,"X-TERMLINE-SOURCE:"+i.source,"X-TERMLINE-DONE:"+(i.done?"1":"0"));
     if (i.course) lines.push("X-TERMLINE-COURSE:"+escapeIcs(i.course));
     if (i.note) lines.push("X-TERMLINE-NOTE:"+escapeIcs(i.note));

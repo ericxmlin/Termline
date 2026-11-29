@@ -22,12 +22,20 @@ export function parseFeed(text,tz) {
   return parseEvents(text,tz,true);
 }
 
-function alarmMinutes(trigger) {
-  if (!trigger || /;RELATED=END(?:;|$)/i.test(trigger.params)) return null;
-  const m = /^(-)?P(?:(\d+)W|(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?)$/i.exec(trigger.value);
+function durationMinutes(value) {
+  const m = /^(-)?P(?:(\d+)W|(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?)$/i.exec(value);
   if (!m || !m.slice(2).some(Boolean)) return null;
   const minutes = Number(m[2]||0)*10080+Number(m[3]||0)*1440+Number(m[4]||0)*60+Number(m[5]||0)+Math.ceil(Number(m[6]||0)/60);
-  return m[1] || minutes===0 ? minutes : null;
+  return m[1] ? -minutes : minutes;
+}
+function alarmMinutes(trigger) {
+  if (!trigger || /;RELATED=END(?:;|$)/i.test(trigger.params)) return null;
+  const minutes = durationMinutes(trigger.value);
+  return minutes!==null && minutes<=0 ? Math.abs(minutes) : null;
+}
+function calendarTime(property,tz) {
+  if (!property) return null;
+  try { return isoTime(property.value,property.zone || tz); } catch { return isoTime(property.value,tz); }
 }
 
 export function parseEvents(text,tz,canvasOnly=false) {
@@ -52,8 +60,7 @@ export function parseEvents(text,tz,canvasOnly=false) {
       const location = event.URL?.value || "";
       const assignment = /\bassignment[s]?[-_:\d]/i.test(uid || "") || /\/assignments\/\d+/i.test(location) || /(^|,)assignment(s)?(,|$)/i.test(event.CATEGORIES?.value||"");
       if (uid && (!canvasOnly || assignment) && event.SUMMARY && event.DTSTART && event.STATUS?.value !== "CANCELLED" && !event["RECURRENCE-ID"]) {
-        let date;
-        try { date = isoTime(event.DTSTART.value,event.DTSTART.zone || tz); } catch { date = isoTime(event.DTSTART.value,tz); }
+        const date = calendarTime(event.DTSTART,tz);
         if (date) {
           const summary = decodeText(event.SUMMARY.value);
           const suffix = /^(.*) \[([^\]]+)\]$/.exec(summary);
@@ -65,6 +72,10 @@ export function parseEvents(text,tz,canvasOnly=false) {
             if (!title) { event = null; continue; }
             const savedReminder = metadata && event["X-TERMLINE-REMINDER-AT"]?.value;
             const reminderAt = savedReminder?.endsWith("Z") ? isoTime(savedReminder,tz)?.at : event.reminderAt;
+            const end = calendarTime(event.DTEND,event.DTSTART.zone || tz);
+            const duration = end && !end.allDay
+              ? Math.round((Date.parse(end.at)-Date.parse(date.at))/60000)
+              : durationMinutes(event.DURATION?.value);
             events.set(uid,{
               id:metadata ? decodeText(metadata) : "ics:"+uid,
               title, course:decodeText(event["X-TERMLINE-COURSE"]?.value||"").slice(0,120),
@@ -73,7 +84,7 @@ export function parseEvents(text,tz,canvasOnly=false) {
               source:metadata && event["X-TERMLINE-SOURCE"]?.value==="canvas" && metadata.startsWith("canvas:") ? "canvas" : "manual",
               done:event["X-TERMLINE-DONE"]?.value==="1",
               reminders:metadata && event["X-TERMLINE-REMINDERS"] ? event["X-TERMLINE-REMINDERS"].value.split(",").filter(Boolean).map(Number) : event.reminders,
-              ...date, ...(reminderAt ? {reminderAt} : {})
+              ...date, ...(reminderAt ? {reminderAt} : {}), ...(!date.allDay && duration>0 ? {duration} : {})
             });
           }
         }

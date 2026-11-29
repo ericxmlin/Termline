@@ -104,6 +104,8 @@ dialog{border:1px solid var(--line);border-radius:17px;width:min(520px,calc(100%
 .timeline-day .timeline-card {
   position: absolute;
   top: var(--card-top);
+  height: var(--card-height, var(--timeline-card-height));
+  overflow: hidden;
   left: calc(var(--card-left) + 2px);
   width: calc(var(--card-width) - 4px);
 }
@@ -112,6 +114,7 @@ dialog{border:1px solid var(--line);border-radius:17px;width:min(520px,calc(100%
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.timeline-card-compact > span { display: none; }
 .timeline-card > span { font-size: .74rem; }
 .timeline-card > strong { font-size: .84rem; }
 .timeline-card.is-done > strong { text-decoration: line-through; }
@@ -183,3 +186,5 @@ dialog{border:1px solid var(--line);border-radius:17px;width:min(520px,calc(100%
 .future-panel summary strong::before { content: "▸"; display: inline-block; margin-right: 8px; }
 .future-panel[open] summary strong::before { content: "▾"; }
 .future-panel summary span { color: var(--sub); font-size: .85rem; }
+.event-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.event-fields label { min-width: 0; }
