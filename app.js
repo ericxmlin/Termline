@@ -156,7 +156,14 @@ function weekTimeline(start, items) {
   const hasTimed = Number.isFinite(firstMinute);
   const initialScroll = Math.max(0,Math.floor((hasTimed?firstMinute:9*60)/60)-1)*hourHeight;
   return `<section class="panel week-timeline" aria-labelledby="timeline-title">
-    <div class="panel-head"><h2 id="timeline-title">${t("timeline")}</h2><div class="timeline-legend">${kinds.map(kind=>tag(kind)).join("")}</div></div>
+    <div class="panel-head timeline-controls">
+      <button type="button" class="icon" data-move="-1" aria-label="${t("previousWeek")}">‹</button>
+      <div class="timeline-heading">
+        <h2 id="timeline-title">${t("timeline")}</h2>
+        <div class="timeline-legend">${kinds.map(kind=>tag(kind)).join("")}</div>
+      </div>
+      <button type="button" class="icon" data-move="1" aria-label="${t("nextWeek")}">›</button>
+    </div>
     <div class="timeline-viewport" style="--hour-height:${hourHeight}px;--timeline-card-height:${timelineCardHeight}px">
       <div class="timeline-grid">
         <div class="timeline-header"><div class="timeline-dates"><span class="timeline-axis">${t("time")}</span>${headings}</div></div>
@@ -218,7 +225,80 @@ function settingsView() {
   <button class="primary" type="submit">${t("importSchedule")}</button><button class="secondary" type="button" data-export-schedule>${t("exportSchedule")}</button></div></form>
   </div></section></div>`;
 }
-function render() {
+function enableTimelineOverscroll(timeline) {
+  const atTop = () => timeline.scrollTop <= 0.5;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let topReached = false, touch;
+
+  function reachTop(pull = 0) {
+    if (topReached) return;
+    topReached = true;
+    if (reducedMotion.matches) return;
+    const distance = Math.min(24, 8 + pull * 0.4);
+    for (const row of timeline.children) {
+      row.animate(
+        [
+          {transform:"translateY(0)",easing:"ease-out"},
+          {transform:`translateY(${distance}px)`,offset:.16,easing:"ease-out"},
+          {transform:"translateY(0)"}
+        ],
+        {duration:180}
+      );
+    }
+  }
+
+  function scrollAtTop(pull, event) {
+    const remaining = Math.max(0,timeline.scrollTop);
+    if (remaining>pull+0.5 || !event.cancelable) return;
+    event.preventDefault();
+    if (topReached && atTop()) {
+      window.scrollBy({top:-pull,behavior:"instant"});
+    } else {
+      timeline.scrollTop = 0;
+      reachTop(Math.max(0,pull-remaining));
+    }
+  }
+
+  timeline.addEventListener("wheel",event=>{
+    if (event.ctrlKey || Math.abs(event.deltaY)<=Math.abs(event.deltaX)) return;
+    if (event.deltaY>0) {
+      topReached = false;
+      return;
+    }
+    const units = event.deltaMode===1 ? 16 : event.deltaMode===2 ? timeline.clientHeight : 1;
+    scrollAtTop(-event.deltaY*units,event);
+  },{passive:false});
+
+  timeline.addEventListener("touchstart",event=>{
+    const point = event.touches[0];
+    touch = event.touches.length===1
+      ? {x:point.clientX,y:point.clientY,lastY:point.clientY}
+      : null;
+  },{passive:true});
+  timeline.addEventListener("touchmove",event=>{
+    if (!touch || event.touches.length!==1) return;
+    const point = event.touches[0];
+    const distance = point.clientY-touch.y;
+    const delta = point.clientY-touch.lastY;
+    touch.lastY = point.clientY;
+    if (Math.abs(distance)<=Math.abs(point.clientX-touch.x)) return;
+    if (delta===0 || !event.cancelable) return;
+    if (delta<0 || timeline.scrollTop>delta+0.5) {
+      event.preventDefault();
+      timeline.scrollTop -= delta;
+      topReached = false;
+      return;
+    }
+    scrollAtTop(delta,event);
+  },{passive:false});
+  timeline.addEventListener("scroll",()=>{
+    if (!atTop()) topReached = false;
+  },{passive:true});
+  function finishTouch() { touch = null; }
+  timeline.addEventListener("touchend",finishTouch,{passive:true});
+  timeline.addEventListener("touchcancel",finishTouch,{passive:true});
+}
+function render(timelineMove) {
   $("#breadcrumb").textContent = "Termline / " + t(view);
   $("#storage-status").textContent = storageAvailable ? t("localOnly") : t("storageUnavailable");
   for (const nav of all("[data-view]")) {
@@ -228,13 +308,31 @@ function render() {
   if (future) futureExpanded = future.open;
   const previous = $(".timeline-scroll",content);
   const previousTop = previous?.scrollTop, previousLeft = $(".timeline-viewport",content)?.scrollLeft;
+  const previousHeading = timelineMove ? $(".timeline-controls",content) : null;
+  const headingTop = previousHeading?.getBoundingClientRect().top;
+  const previousAllDayHeight = timelineMove ? $(".timeline-all-day",content)?.offsetHeight ?? 0 : 0;
+  content.style.paddingBottom = "";
   content.innerHTML = ({week:weekView,month:monthView,settings:settingsView})[view]();
   const timeline = $(".timeline-scroll",content);
   if (timeline) {
     const sameView = previous?.dataset.weekScroll===timeline.dataset.weekScroll;
     const firstTimedItem = sameView && previous.dataset.hasTimed==="false" && timeline.dataset.hasTimed==="true";
-    timeline.scrollTop = sameView && !firstTimedItem ? previousTop : Number(timeline.dataset.startScroll);
-    if (sameView) $(".timeline-viewport",content).scrollLeft = previousLeft;
+    if (previousHeading) {
+      const allDayHeight = $(".timeline-all-day",content)?.offsetHeight ?? 0;
+      timeline.scrollTop = previousTop + allDayHeight - previousAllDayHeight;
+    } else {
+      timeline.scrollTop = sameView && !firstTimedItem ? previousTop : Number(timeline.dataset.startScroll);
+    }
+    if (sameView || previousHeading) $(".timeline-viewport",content).scrollLeft = previousLeft;
+    enableTimelineOverscroll(timeline);
+  }
+  if (previousHeading) {
+    const heading = $(".timeline-controls",content);
+    const targetY = window.scrollY + heading.getBoundingClientRect().top - headingTop;
+    const maxY = document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight;
+    if (targetY > maxY) content.style.paddingBottom = Math.ceil(targetY - maxY) + "px";
+    window.scrollTo({top:targetY,behavior:"instant"});
+    $(`[data-move="${timelineMove}"]`,heading).focus({preventScroll:true});
   }
 }
 function showEventFields() {
@@ -330,7 +428,7 @@ document.addEventListener("click", async e => {
   if (d.move) {
     if (view === "week") week+=Number(d.move);
     else { month = new Date(month.getFullYear(),month.getMonth()+Number(d.move),1); selected = dayKey(month); }
-    render();
+    render(b.closest(".timeline-controls") ? d.move : undefined);
   }
   if ("reset" in d) { week=0; month=new Date(); selected=dayKey(month); render(); }
   if (d.day) { selected=d.day; if (localDate(selected).getMonth()!==month.getMonth()) month=localDate(selected); render(); }

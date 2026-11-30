@@ -15,12 +15,15 @@ dialog{border:1px solid var(--line);border-radius:17px;width:min(520px,calc(100%
   border-radius: 0;
 }
 .week-timeline { margin-top: 18px; }
+.timeline-controls { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+.timeline-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .timeline-legend { display: flex; gap: 7px; flex-wrap: wrap; }
 .timeline-viewport { overflow-x: auto; }
 .timeline-scroll {
   max-height: 470px;
   overflow: hidden auto;
   overscroll-behavior-y: contain;
+  touch-action: pan-x pinch-zoom;
 }
 .timeline-grid { min-width: 820px; }
 .timeline-header {
